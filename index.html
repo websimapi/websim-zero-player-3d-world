@@ -1,0 +1,191 @@
+<html><head><base href="." />
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zero Player 3D World</title>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  body { margin: 0; }
+  canvas { display: block; }
+  #info {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    color: white;
+    font-family: monospace;
+    background: rgba(0,0,0,0.7);
+    padding: 10px;
+    border-radius: 5px;
+  }
+  #worldTime {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    color: white;
+    font-family: monospace;
+    background: rgba(0,0,0,0.7);
+    padding: 10px;
+    border-radius: 5px;
+  }
+</style>
+</head>
+<body>
+<div id="info">Zero Player World<br>Status: Evolving...</div>
+<div id="worldTime">World Time: 0</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+class ZeroPlayerWorld {
+  constructor() {
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    this.renderer = new THREE.WebGLRenderer();
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(this.renderer.domElement);
+    
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.camera.position.z = 15;
+    
+    this.scene.background = new THREE.Color(0x001133);
+    this.objects = [];
+    this.lastUpdateTime = Date.now();
+    this.worldTime = 0;
+    
+    this.setupLights();
+    this.generateInitialObjects();
+    this.setupEventListeners();
+    this.animate();
+    
+    // Start the autonomous evolution when the user leaves
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.evolveWorld();
+      }
+    });
+  }
+  
+  setupLights() {
+    const ambientLight = new THREE.AmbientLight(0x404040);
+    const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
+    directionalLight.position.set(5, 5, 5);
+    this.scene.add(ambientLight);
+    this.scene.add(directionalLight);
+  }
+  
+  generateInitialObjects() {
+    // Generate some random geometric objects
+    for (let i = 0; i < 20; i++) {
+      const geometry = this.getRandomGeometry();
+      const material = new THREE.MeshPhongMaterial({
+        color: Math.random() * 0xffffff,
+        wireframe: Math.random() > 0.5
+      });
+      const mesh = new THREE.Mesh(geometry, material);
+      
+      mesh.position.set(
+        (Math.random() - 0.5) * 20,
+        (Math.random() - 0.5) * 20,
+        (Math.random() - 0.5) * 20
+      );
+      
+      mesh.rotation.set(
+        Math.random() * Math.PI,
+        Math.random() * Math.PI,
+        Math.random() * Math.PI
+      );
+      
+      this.objects.push({
+        mesh,
+        velocity: new THREE.Vector3(
+          (Math.random() - 0.5) * 0.01,
+          (Math.random() - 0.5) * 0.01,
+          (Math.random() - 0.5) * 0.01
+        ),
+        rotationSpeed: new THREE.Vector3(
+          (Math.random() - 0.5) * 0.01,
+          (Math.random() - 0.5) * 0.01,
+          (Math.random() - 0.5) * 0.01
+        )
+      });
+      
+      this.scene.add(mesh);
+    }
+  }
+  
+  getRandomGeometry() {
+    const geometries = [
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.SphereGeometry(0.5, 32, 32),
+      new THREE.TetrahedronGeometry(0.7),
+      new THREE.OctahedronGeometry(0.7),
+      new THREE.DodecahedronGeometry(0.7)
+    ];
+    return geometries[Math.floor(Math.random() * geometries.length)];
+  }
+  
+  setupEventListeners() {
+    window.addEventListener('resize', () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  }
+  
+  evolveWorld() {
+    if (document.hidden) {
+      this.worldTime += 1;
+      document.getElementById('worldTime').textContent = `World Time: ${this.worldTime}`;
+      
+      // Evolve objects while player is away
+      this.objects.forEach(obj => {
+        obj.mesh.position.add(obj.velocity);
+        obj.mesh.rotation.x += obj.rotationSpeed.x;
+        obj.mesh.rotation.y += obj.rotationSpeed.y;
+        obj.mesh.rotation.z += obj.rotationSpeed.z;
+        
+        // Randomly change object properties
+        if (Math.random() < 0.01) {
+          obj.mesh.material.color.setHex(Math.random() * 0xffffff);
+        }
+        
+        // Bounce off invisible boundaries
+        ['x', 'y', 'z'].forEach(axis => {
+          if (Math.abs(obj.mesh.position[axis]) > 10) {
+            obj.velocity[axis] *= -1;
+          }
+        });
+      });
+      
+      // Schedule next evolution
+      setTimeout(() => this.evolveWorld(), 100);
+    }
+  }
+  
+  animate() {
+    requestAnimationFrame(() => this.animate());
+    
+    // Basic animation when user is present
+    this.objects.forEach(obj => {
+      obj.mesh.rotation.x += obj.rotationSpeed.x * 0.1;
+      obj.mesh.rotation.y += obj.rotationSpeed.y * 0.1;
+    });
+    
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+  }
+}
+
+// Initialize the world
+const world = new ZeroPlayerWorld();
+</script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
+</body>
+</html>
