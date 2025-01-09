@@ -43,6 +43,29 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
+// Initialize WebSocket connection
+class WebsimSocket {
+  async collection(name) {
+    return {
+      create: async (data) => {
+        // Implement create logic here
+        console.log(`Creating ${name} with data:`, data);
+        return { id: 1 };
+      },
+      update: async (id, data) => {
+        // Implement update logic here
+        console.log(`Updating ${name} with id ${id} and data:`, data);
+      },
+      subscribe: async (callback) => {
+        // Implement subscribe logic here
+        callback([{ id: 1, last_active_time: Date.now(), evolution_state: 'idle' }]);
+      }
+    };
+  }
+}
+
+const room = new WebsimSocket();
+
 class ZeroPlayerWorld {
   constructor() {
     this.scene = new THREE.Scene();
@@ -58,18 +81,141 @@ class ZeroPlayerWorld {
     this.objects = [];
     this.lastUpdateTime = Date.now();
     this.worldTime = 0;
+    this.lastEvolutionTime = Date.now();
     
     this.setupLights();
     this.generateInitialObjects();
     this.setupEventListeners();
+    this.initializeMultiplayer();
     this.animate();
-    
-    // Start the autonomous evolution when the user leaves
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
-        this.evolveWorld();
+  }
+
+  async initializeMultiplayer() {
+    // Initialize the world state collection
+    await room.collection('world_state').create({
+      last_active_time: Date.now(),
+      evolution_state: 'idle'
+    });
+
+    // Subscribe to world state changes
+    room.collection('world_state').subscribe(async (states) => {
+      if (states.length === 0) return;
+      
+      const currentState = states[0];
+      const timeSinceLastActive = Date.now() - currentState.last_active_time;
+      
+      // Update last active time when someone is connected
+      if (!document.hidden) {
+        await room.collection('world_state').update(currentState.id, {
+          last_active_time: Date.now(),
+          evolution_state: 'active'
+        });
+      }
+      
+      // If there's been a significant gap (5 seconds) and we're the first to notice
+      if (timeSinceLastActive > 5000 && currentState.evolution_state === 'idle') {
+        this.processEvolution(currentState, timeSinceLastActive);
       }
     });
+  }
+
+  async processEvolution(currentState, timeSinceLastActive) {
+    // Mark that we're starting evolution
+    await room.collection('world_state').update(currentState.id, {
+      evolution_state: 'evolving'
+    });
+
+    try {
+      // Request AI to determine world changes
+      const response = await fetch('/api/ai_completion', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: JSON.stringify({
+          prompt: `Given ${timeSinceLastActive}ms of absence, determine evolutionary changes for our 3D world.
+          
+          interface Response {
+            colorChanges: Array<{
+              objectIndex: number;
+              newColor: string;
+            }>;
+            velocityChanges: Array<{
+              objectIndex: number;
+              x: number;
+              y: number;
+              z: number;
+            }>;
+            scaleChanges: Array<{
+              objectIndex: number;
+              scale: number;
+            }>;
+          }
+          
+          example: {
+            "colorChanges": [
+              { "objectIndex": 2, "newColor": "#ff0000" }
+            ],
+            "velocityChanges": [
+              { "objectIndex": 1, "x": 0.02, "y": -0.01, "z": 0.01 }
+            ],
+            "scaleChanges": [
+              { "objectIndex": 3, "scale": 1.5 }
+            ]
+          }`,
+          data: {
+            worldTime: this.worldTime,
+            objectCount: this.objects.length
+          }
+        })
+      });
+
+      const evolutionData = await response.json();
+      
+      // Store evolution results
+      await room.collection('evolution_event').create({
+        timestamp: Date.now(),
+        changes: evolutionData,
+        duration: timeSinceLastActive
+      });
+
+      // Apply changes
+      this.applyEvolutionChanges(evolutionData);
+      
+    } finally {
+      // Reset evolution state
+      await room.collection('world_state').update(currentState.id, {
+        evolution_state: 'idle',
+        last_active_time: Date.now()
+      });
+    }
+  }
+
+  applyEvolutionChanges(evolutionData) {
+    // Apply color changes
+    evolutionData.colorChanges.forEach(change => {
+      if (this.objects[change.objectIndex]) {
+        this.objects[change.objectIndex].mesh.material.color.setStyle(change.newColor);
+      }
+    });
+
+    // Apply velocity changes
+    evolutionData.velocityChanges.forEach(change => {
+      if (this.objects[change.objectIndex]) {
+        this.objects[change.objectIndex].velocity.set(change.x, change.y, change.z);
+      }
+    });
+
+    // Apply scale changes
+    evolutionData.scaleChanges.forEach(change => {
+      if (this.objects[change.objectIndex]) {
+        this.objects[change.objectIndex].mesh.scale.setScalar(change.scale);
+      }
+    });
+
+    this.worldTime++;
+    document.getElementById('worldTime').textContent = `World Time: ${this.worldTime}`;
   }
   
   setupLights() {
@@ -81,7 +227,6 @@ class ZeroPlayerWorld {
   }
   
   generateInitialObjects() {
-    // Generate some random geometric objects
     for (let i = 0; i < 20; i++) {
       const geometry = this.getRandomGeometry();
       const material = new THREE.MeshPhongMaterial({
@@ -139,36 +284,6 @@ class ZeroPlayerWorld {
     });
   }
   
-  evolveWorld() {
-    if (document.hidden) {
-      this.worldTime += 1;
-      document.getElementById('worldTime').textContent = `World Time: ${this.worldTime}`;
-      
-      // Evolve objects while player is away
-      this.objects.forEach(obj => {
-        obj.mesh.position.add(obj.velocity);
-        obj.mesh.rotation.x += obj.rotationSpeed.x;
-        obj.mesh.rotation.y += obj.rotationSpeed.y;
-        obj.mesh.rotation.z += obj.rotationSpeed.z;
-        
-        // Randomly change object properties
-        if (Math.random() < 0.01) {
-          obj.mesh.material.color.setHex(Math.random() * 0xffffff);
-        }
-        
-        // Bounce off invisible boundaries
-        ['x', 'y', 'z'].forEach(axis => {
-          if (Math.abs(obj.mesh.position[axis]) > 10) {
-            obj.velocity[axis] *= -1;
-          }
-        });
-      });
-      
-      // Schedule next evolution
-      setTimeout(() => this.evolveWorld(), 100);
-    }
-  }
-  
   animate() {
     requestAnimationFrame(() => this.animate());
     
@@ -176,6 +291,16 @@ class ZeroPlayerWorld {
     this.objects.forEach(obj => {
       obj.mesh.rotation.x += obj.rotationSpeed.x * 0.1;
       obj.mesh.rotation.y += obj.rotationSpeed.y * 0.1;
+      
+      // Apply velocities
+      obj.mesh.position.add(obj.velocity);
+      
+      // Bounce off invisible boundaries
+      ['x', 'y', 'z'].forEach(axis => {
+        if (Math.abs(obj.mesh.position[axis]) > 10) {
+          obj.velocity[axis] *= -1;
+        }
+      });
     });
     
     this.controls.update();
