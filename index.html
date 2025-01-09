@@ -90,15 +90,9 @@ class ZeroPlayerWorld {
     this.animate();
   }
 
-  async initializeMultiplayer() {
-    // Initialize the world state collection
-    await room.collection('world_state').create({
-      last_active_time: Date.now(),
-      evolution_state: 'idle'
-    });
-
+  initializeMultiplayer() {
     // Subscribe to world state changes
-    room.collection('world_state').subscribe(async (states) => {
+    room.collection('world_state').subscribe((states) => {
       if (states.length === 0) return;
       
       const currentState = states[0];
@@ -106,7 +100,7 @@ class ZeroPlayerWorld {
       
       // Update last active time when someone is connected
       if (!document.hidden) {
-        await room.collection('world_state').update(currentState.id, {
+        room.collection('world_state').update(currentState.id, {
           last_active_time: Date.now(),
           evolution_state: 'active'
         });
