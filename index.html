@@ -43,7 +43,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-// Initialize WebSocket connection
 class WebsimSocket {
   async collection(name) {
     return {
@@ -59,6 +58,9 @@ class WebsimSocket {
       subscribe: async (callback) => {
         // Implement subscribe logic here
         callback([{ id: 1, last_active_time: Date.now(), evolution_state: 'idle' }]);
+      },
+      getList: async () => {
+        return [{ id: 1, last_active_time: Date.now(), evolution_state: 'idle' }];
       }
     };
   }
@@ -90,7 +92,16 @@ class ZeroPlayerWorld {
     this.animate();
   }
 
-  initializeMultiplayer() {
+  async initializeMultiplayer() {
+    // Create initial world state if it doesn't exist
+    const worldState = await room.collection('world_state').getList();
+    if (!worldState.length) {
+      await room.collection('world_state').create({
+        last_active_time: Date.now(),
+        evolution_state: 'idle'
+      });
+    }
+
     // Subscribe to world state changes
     room.collection('world_state').subscribe((states) => {
       if (states.length === 0) return;
